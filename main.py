@@ -10,7 +10,7 @@ HEADERS = {
 
 def get_article_text(link):
     try:
-        response = requests.get(link, headers=HEADERS)
+        response = requests.get(link, headers=HEADERS, timeout=10)
         response.raise_for_status()
         soup = BeautifulSoup(response.text, 'html.parser')
         article_body = soup.find('div', class_='tm-article-body')
@@ -22,8 +22,13 @@ def get_article_text(link):
         return ''
 
 def find_matches():
-    response = requests.get(URL, headers=HEADERS)
-    response.raise_for_status()
+    try:
+        response = requests.get(URL, headers=HEADERS)
+        response.raise_for_status()
+    except requests.RequestException as e:
+        print(f"Ошибка при загрузке страницы {URL}: {e}")
+        return
+
     soup = BeautifulSoup(response.text, 'html.parser')
     articles = soup.find_all('article', class_='tm-articles-list__item')
     moscow_tz = timezone(timedelta(hours=3))
@@ -31,31 +36,48 @@ def find_matches():
     flag_matches_found = False
 
     for article in articles:
-        date_str = article.find('time')['title']
-        utc_dt = datetime.strptime(date_str, '%Y-%m-%d, %H:%M')
-        utc_dt = utc_dt.replace(tzinfo=timezone.utc)
-        moscow_dt = utc_dt.astimezone(moscow_tz)
-        date = moscow_dt.strftime('%d.%m.%Y, %H:%M (мск.)')
+        time_tag = article.find('time')
+        if not time_tag or not time_tag.get('title'):
+            continue
+        try:
+            date_str = article.find('time')['title']
+            utc_dt = datetime.strptime(date_str, '%Y-%m-%d, %H:%M')
+            utc_dt = utc_dt.replace(tzinfo=timezone.utc)
+            moscow_dt = utc_dt.astimezone(moscow_tz)
+            date = moscow_dt.strftime('%d.%m.%Y, %H:%M (мск.)')
+        except (ValueError, KeyError):
+            continue
 
         heading_tag = article.find('a', class_='tm-title__link')
-        title = heading_tag.find('span').text.strip()
-        link = 'https://habr.com' + heading_tag['href']
+        if not heading_tag:
+            continue
+        title_span = heading_tag.find('span')
+        if not title_span:
+            continue
+        title = title_span.get_text(strip=True)
+        if not title:
+            continue
+
+        href = heading_tag.get('href')
+        if not href:
+            continue
+        link = 'https://habr.com' + href
 
         preview_text = ''
         preview_div = article.find('div', class_='tm-article-body tm-article-snippet__lead')
         if preview_div:
-            preview_text = preview_div.get_text(strip=True).lower()
+            preview_text = preview_div.get_text(strip=True)
 
         combined_text = (title + ' ' + preview_text).lower()
 
         if any(keyword.lower() in combined_text for keyword in KEYWORDS):
-            print(f'{date} - {title} - {link}')
+            print(f'<{date}> - <{title}> - <{link}>')
             flag_matches_found = True
             continue
 
         full_text = get_article_text(link)
         if any(keyword.lower() in full_text for keyword in KEYWORDS):
-            print(f'{date} - {title} - {link}')
+            print(f'<{date}> - <{title}> - <{link}>')
             flag_matches_found = True
 
     if not flag_matches_found:
